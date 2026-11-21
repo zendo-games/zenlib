@@ -29,6 +29,11 @@ mavenPublishing {
     configure(new JavaLibrary(new JavadocJar.Javadoc(), new SourcesJar.Sources()))
 }
 
+// JitPack rewrites the Gradle module metadata and names the main jar as the sources variant,
+// this breaks sources download in IDEs. Publishing the POM alone makes consumers resolve
+// sources by classifier
+tasks.withType(GenerateModuleMetadata).configureEach { enabled = false }
+
 // This sets the Javadoc JAR to have hopefully the correct name. This may need adjustment.
 plainJavadocJar.archiveBaseName.set(projectName)
 
