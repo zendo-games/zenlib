@@ -18,6 +18,7 @@ public enum ZenFlag implements Flag {
     , LOG_EVENTS       (false, FEATURE) // one line per Signal dispatch
     , RENDER_INTERP    (true,  FEATURE)
     , RENDER_FBO       (true,  FEATURE)
+    , GAMEPADS         (true,  FEATURE) // off: no gamepad is read; off from the start (-Dflag.gamepads=false), gdx-controllers and SDL never load
     , FRAME_STEP       (false, DEBUG)
     , DEBUG_ASSET_LOAD (false, DEBUG) // set a minimum asset load duration to test the progress view
     , DEBUG_ECS        (false, DEBUG) // reject a component instance attached twice (scans one type's storage per add)

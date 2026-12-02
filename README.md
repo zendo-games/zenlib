@@ -3,10 +3,11 @@
 Zendo Games' shared [libGDX](https://libgdx.com/) game library: the framework code, debug tooling
 and starter assets we would otherwise copy into every new project. Games extend `ZenGame` and
 `ZenScreen` and get startup and asset loading, flags, logging, preferences, time and a fixed-step
-simulation, screen transitions, a small ECS with collision, movement and behavior systems, tilemaps,
-and an ImGui debug window.
+simulation, screen transitions, a small ECS with collision, movement, behavior and combat systems,
+input bindings for keyboard, mouse and gamepads, audio buses, typed signals, tilemaps, and an ImGui
+debug window.
 
-> **Status:** `0.1.0`, early development. Published through [JitPack](https://jitpack.io/#zendo-games/zenlib).
+> **Status:** `0.2.1`, early development. Published through [JitPack](https://jitpack.io/#zendo-games/zenlib).
 > The API will change between minor versions.
 
 ## What's in it
@@ -14,15 +15,19 @@ and an ImGui debug window.
 | Area | Package | Notes |
 |---|---|---|
 | Startup, flags, logging, prefs, time | `com.zendogames.zenlib` | `ZenGame`, `ZenConfig`, `Flag`/`Flags`, `Log`, `Prefs`, `Time`, `FramePool` |
-| Assets | `assets` | `Assets` manager with typed enum keys (`AtlasType`, `AnimType`, `FontType`, `SkinType`, `IconType`, `MapType`); bundled atlas and JetBrains Mono font |
-| ECS | `ecs`, `ecs/components`, `ecs/systems` | custom `World`/`Entity`/`Component`/`Family`/`EntitySystem`, no reflection |
+| Assets | `assets` | `Assets` manager with typed enum keys (`AtlasType`, `AnimType`, `FontType`, `SkinType`, `IconType`, `MapType`, `SoundType`, `MusicType`, `SpineType`); bundled atlas and JetBrains Mono font |
+| ECS | `ecs`, `ecs/components`, `ecs/systems` | custom `World`/`Entity`/`Component`/`Family`/`EntitySystem`, no reflection; named `Timers` per entity |
 | Movement | `ecs/movement` (+ `platformer`, `topdown`) | pixel-walk `Mover` with pluggable `Motion` strategies |
 | Collision | `collision`, `collision/shapes` | rect, circle, capsule, one-way segment and tile grid shapes; probes, overlaps, raycasts, contacts, sensors |
+| Combat | `ecs/combat` | hit and hurt boxes as data (`Hitbox`, `HitboxSet` with per-clip windows), `HitSystem` reporting each `Strike` once per activation, `Health` |
 | State machines | `state` | `State<C>` enums driving a per-owner `StateMachine<C>`; `Behavior` component |
-| Tilemaps | `tilemap` | Tiled `.tmx` as an asset, one entity per layer, grid colliders, object spawning |
-| Screens and input | `screens`, `screens/transition`, `input` | `ZenScreen`, shader screen transitions, event-driven `ScreenInputProcessor` |
-| Rendering | `render` | `WorldView` viewport (optional framebuffer path), `CameraFollow`, render layers |
-| Debug UI | `imgui`, `ui` | Dear ImGui context (`ImGuiGdx`), the Debug window, `DebugView`s over library objects, `DebugActions`, `ScreenSwitcher` |
+| Tilemaps | `tilemap` | Tiled `.tmx` as an asset, one entity per tile or image layer, grid colliders with ramps, object spawning |
+| Input | `input` | per-frame `InputState` (keys, mouse, gamepads), `ButtonBinding`/`AxisBinding`/`StickBinding`, `InputControls`, `KeySender` for menus, event-driven `ScreenInputProcessor` |
+| Audio | `audio` | `Audio` service over libGDX `Sound`/`Music`: buses with persisted volume and mute, voice limits and cooldowns, `SoundGroup`, music crossfade and ducking, pan and attenuation from a listener |
+| Signals | `events` | one typed `Signal<T>` per event type, `Subscriptions` per owner, dispatch log and history |
+| Screens | `screens`, `screens/transition` | `ZenScreen`, shader screen transitions |
+| Rendering | `render` | `WorldView` viewport (optional framebuffer path), `CameraFollow`, render layers; sprite, image and Spine renderables |
+| Debug UI | `imgui`, `ui` | Dear ImGui context (`ImGuiGdx`), the Debug window, `DebugView`s over library objects (frame pool, ECS, timers, movers, contacts, behaviors, sensors, tilemaps, Spine, input, audio, hitboxes, events), `DebugActions`, `ScreenSwitcher` |
 | Simulation, utilities | `sim`, `utils`, `accessors` | `SimulationStep`, `Scheduler`, math and drawing helpers, tween accessors |
 
 ## Platforms
@@ -39,7 +44,8 @@ zenlib contains no reflection and no platform code; games keep the backends in t
 ## Requirements
 
 - **JDK 25.** Sources, bytecode (`--release 25`) and the Gradle daemon toolchain all target Java 25,
-  and the published Gradle module metadata says so, so a game must build with Java 25 too.
+  so a game must compile and run with Java 25 too, its Gradle daemon JVM included
+  (`./gradlew updateDaemonJvm --jvm-version=25`).
 - libGDX 1.14.2 and gdx-freetype 1.14.2.
 - Gradle 9 (the wrapper is included; the daemon JDK is provisioned through
   `gradle/gradle-daemon-jvm.properties`).
@@ -52,6 +58,8 @@ again. Versions are pinned in [`gradle.properties`](gradle.properties).
 | Dependency | Version | Used for |
 |---|---|---|
 | [libGDX](https://libgdx.com/) `gdx`, `gdx-freetype` | 1.14.2 | everything; FreeType for the bundled font |
+| [gdx-controllers](https://github.com/libgdx/gdx-controllers) `gdx-controllers-core` | 2.2.4 | gamepads behind the input bindings |
+| [spine-libgdx](https://github.com/EsotericSoftware/spine-runtimes) | 4.3.5 | Spine skeletons (`SpineType`, `SpineAnimator`); under the Spine Runtimes License, see License |
 | [gdcrux](https://github.com/tommyettinger/gdcrux) | 0.1.2 | `PointF2`/`PointI2` value types behind `FramePool` |
 | [TextraTypist](https://github.com/tommyettinger/textratypist) | 2.5.0 | `Font`/`Layout` text rendering |
 | [Universal Tween Engine](https://github.com/mini2Dx/universal-tween-engine) | 6.3.3 | tweening, with accessors in `accessors/` |
@@ -84,17 +92,19 @@ What that means in practice:
 ## Using zenlib in a game
 
 The instructions assume a [gdx-liftoff](https://github.com/libgdx/gdx-liftoff) project with `core`,
-`lwjgl3` and `teavm` modules. zenlib is resolved from JitPack under the coordinates
+`lwjgl3` and `teavm` modules (a desktop-only game leaves out the `teavm` parts). zenlib is resolved from JitPack under the coordinates
 `com.github.zendo-games:zenlib`.
 
 ```properties
 # gradle.properties
-zenlibVersion=0.1.0
+zenlibVersion=0.2.1
 jImGuiVersion=zendo-20260914
 ```
 
 `zenlibVersion` can also be a commit hash (`3c161b7`) or `main-SNAPSHOT` for the latest build of
 `main`. Gradle caches snapshots for 24 hours; use `--refresh-dependencies` when iterating against one.
+
+The repositories go where the modules resolve their dependencies, not in the `buildscript` block:
 
 ```groovy
 // root build.gradle, inside subprojects { repositories { ... } }
@@ -123,6 +133,7 @@ dependencies {
     implementation "com.badlogicgames.gdx:gdx-backend-lwjgl3:$gdxVersion"
     implementation "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop"
     implementation "com.badlogicgames.gdx:gdx-freetype-platform:$gdxVersion:natives-desktop"
+    implementation "com.badlogicgames.gdx-controllers:gdx-controllers-desktop:$gdxControllersVersion"
     implementation "com.github.xpenatan.jImGui:imgui-jni:$jImGuiVersion"
     implementation "com.github.xpenatan.jImGui:imgui-jni_windows_x64:$jImGuiVersion"
     implementation "com.github.xpenatan.jImGui:imgui-jni_linux_x64:$jImGuiVersion"
@@ -136,6 +147,7 @@ dependencies {
 dependencies {
     implementation "com.github.xpenatan.gdx-teavm:backend-web:$gdxTeaVMVersion"
     implementation "com.github.xpenatan.gdx-teavm:gdx-freetype-web:$gdxTeaVMVersion"
+    implementation "com.github.xpenatan.gdx-teavm:gdx-controllers-web:$gdxTeaVMVersion"
     implementation "com.github.xpenatan.jImGui:imgui-web:$jImGuiVersion"
     implementation "com.github.xpenatan.jImGui:imgui-web_wasm:$jImGuiVersion"
 }
@@ -143,7 +155,11 @@ dependencies {
 
 Launcher notes: the web launcher should set `config.useGL30 = true` (jImGui's `ImGuiGdxGLImpl` is used
 on both platforms); the desktop launcher works with liftoff's defaults, and `setOpenGLEmulation(GL32, 3, 2)`
-is what the demo uses.
+is what the demo uses. Without a gdx-controllers platform jar the game still runs: zenlib logs one error
+and polls no gamepads.
+
+Sources and Javadoc jars are published with each tag. Since `0.2.1` the library is published with a POM
+only (no Gradle module metadata), so an IDE finds the sources jar by classifier.
 
 ### Minimal game
 
@@ -207,9 +223,24 @@ The game's `core` module keeps the JitPack coordinates (`com.github.zendo-games:
 substitution maps them onto the checkout, and `-PzenlibPublished` makes the same build resolve the
 JitPack artifact instead. Any game can use the snippet to work against local zenlib sources.
 
+A game that should build against a pinned release by default turns the switch around: include the
+checkout only when a property such as `-PzenlibLocal` is present, and point the jImGui repository at
+`../zenlib/vendor/maven` under the same property.
+
+```groovy
+// game/settings.gradle
+if (providers.gradleProperty('zenlibLocal').isPresent()) {
+  includeBuild('../zenlib') {
+    dependencySubstitution {
+      substitute module('com.github.zendo-games:zenlib') using project(':')
+    }
+  }
+}
+```
+
 | The composite build exercises | It does not exercise |
 |---|---|
-| the built jar, bundled assets and `META-INF/` resources | the published POM and module metadata |
+| the built jar, bundled assets and `META-INF/` resources | the published POM |
 | `api` visibility to the game | JitPack's build of this repo |
 | launcher-side dependencies (jImGui natives, gdx-teavm) | the raw GitHub vendor URL (the sibling folder is used when present) |
 | TeaVM compilation of zenlib's bytecode | |
@@ -238,21 +269,22 @@ Releases are built by JitPack from git tags; nothing is uploaded by hand. JitPac
 repository, followed by removing `vendor/maven` so JitPack's artifact scan does not mistake the
 vendored jImGui POMs for modules of zenlib.
 
-1. Set `VERSION_NAME` in `gradle.properties` to the release version (`0.1.0`) and update the version
-   in this README. Run `./gradlew build`.
+1. Set `VERSION_NAME` in `gradle.properties` to the release version (`0.2.1`) and update the version
+   in this README (the status line and the `zenlibVersion` example). Run `./gradlew build`.
 2. Commit, tag with the plain version number and push both:
    ```shell
-   git tag -a 0.1.0 -m "zenlib 0.1.0"
-   git push origin main 0.1.0
+   git tag -a 0.2.1 -m "zenlib 0.2.1"
+   git push origin main 0.2.1
    ```
 3. Trigger and check the JitPack build: open https://jitpack.io/#zendo-games/zenlib and click
    "Get it" on the tag, or request the POM directly (blocks until the build ends, about 90 seconds):
    ```shell
-   curl -sSL -o /dev/null -w "%{http_code}\n" https://jitpack.io/com/github/zendo-games/zenlib/0.1.0/zenlib-0.1.0.pom
+   curl -sSL -o /dev/null -w "%{http_code}\n" https://jitpack.io/com/github/zendo-games/zenlib/0.2.1/zenlib-0.2.1.pom
    ```
    In the build log, the only "Found artifact" lines should be zenlib's, and the POM's jImGui
    dependencies should keep the `com.github.xpenatan.jImGui` group. A tag's artifacts become
    immutable after seven days; before that a bad build can be deleted and rebuilt from the JitPack page.
+   A fix to a pushed tag is better shipped as the next patch version than by moving the tag.
 4. Bump `VERSION_NAME` to the next `-SNAPSHOT` and commit.
 
 Before tagging, make sure every frozen version under `vendor/maven` that the release depends on is
@@ -265,7 +297,7 @@ build.gradle                                       library build and publishing
 gradle.properties                                  dependency versions, VERSION_NAME and POM metadata
 jitpack.yml                                        JitPack build (JDK 25, vendor folder removed after publish)
 src/main/java/com/zendogames/zenlib/               library sources
-src/main/resources/com/zendogames/zenlib/assets/   bundled assets: sprites/zen.{atlas,png}, fonts/, shaders/transitions/
+src/main/resources/com/zendogames/zenlib/assets/   bundled assets: sprites/zen.{atlas,png}, fonts/, shaders/transitions/, spine/
 src/main/resources/META-INF/gdx-teavm.properties   tells gdx-teavm which web payload jars to package
 src/test/java/com/zendogames/zenlib/               tests (JUnit 4, headless)
 sprites/                                           texture packer input for the bundled atlas
@@ -286,3 +318,7 @@ The debug UI is [Dear ImGui](https://github.com/ocornut/imgui) through xpenatan'
 Bundled fonts are under the SIL Open Font License 1.1, see
 `src/main/resources/com/zendogames/zenlib/assets/fonts/LICENSE-OFL.txt`. The vendored jImGui and
 jParser builds are Apache 2.0 and bundle Dear ImGui (MIT); see [`vendor/README.md`](vendor/README.md).
+
+The `spine-libgdx` dependency is not open source: it is distributed under Esoteric Software's
+[Spine Runtimes License](https://esotericsoftware.com/spine-runtimes-license), which has its own terms
+for anyone shipping software that uses it.

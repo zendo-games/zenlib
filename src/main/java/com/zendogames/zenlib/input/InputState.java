@@ -3,8 +3,10 @@ package com.zendogames.zenlib.input;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.controllers.Controller;
 import com.badlogic.gdx.controllers.Controllers;
+import com.badlogic.gdx.scenes.scene2d.utils.UIUtils;
 import com.badlogic.gdx.utils.Array;
 import com.zendogames.zenlib.Log;
+import com.zendogames.zenlib.ZenFlag;
 
 import java.util.function.Supplier;
 
@@ -22,7 +24,8 @@ import static com.badlogic.gdx.Application.ApplicationType;
  * Edges ({@code pressed}/{@code released}) are therefore per frame, and a binding updated twice in one
  * frame sees the same edge twice; {@code InputSystem} derives per-tick edges from the levels. Gamepads
  * come from {@link #controllerSource}, null by default so a headless or controller-less process polls
- * nothing; {@code ZenGame} installs {@link #platformControllers()}.
+ * nothing; {@code ZenGame} installs {@link #platformControllers()}. {@code ZenFlag.GAMEPADS} off polls
+ * nothing whatever the source is.
  */
 public final class InputState {
 
@@ -38,15 +41,25 @@ public final class InputState {
     public double time;
 
     /**
-     * Where {@link #step} finds the gamepads, in slot order; null polls none. A source that throws
-     * (gdx-controllers without its platform jar) is reported once with {@code Log.error} and set to null.
+     * Where {@link #step} finds the gamepads, in slot order; null polls none, and it is not asked while
+     * {@code ZenFlag.GAMEPADS} is off. A source that throws (gdx-controllers without its platform jar)
+     * is reported once with {@code Log.error} and set to null.
      */
     public Supplier<Array<Controller>> controllerSource;
 
-    /** {@code Controllers::getControllers} where gdx-controllers has a backend (desktop and web), else null. */
+    /**
+     * {@code Controllers::getControllers} where gdx-controllers has a backend (desktop and web), else null.
+     * On Windows it is wrapped in a {@link BackgroundControllers}: SDL's startup can block for tens of
+     * seconds there (its DirectInput scan), so it runs off the render thread and the gamepads appear when
+     * it is done. Elsewhere it starts on the calling thread; macOS ties SDL's device callbacks to the
+     * thread that started it.
+     */
     public static Supplier<Array<Controller>> platformControllers() {
         var type = Gdx.app.getType();
         if (type != ApplicationType.Desktop && type != ApplicationType.WebGL) return null;
+        if (type == ApplicationType.Desktop && UIUtils.isWindows) {
+            return new BackgroundControllers(Controllers::getControllers);
+        }
         return Controllers::getControllers;
     }
 
@@ -106,7 +119,7 @@ public final class InputState {
 
     private void pollGamepads() {
         var controllers = (Array<Controller>) null;
-        if (controllerSource != null) {
+        if (controllerSource != null && ZenFlag.GAMEPADS.on()) {
             try {
                 controllers = controllerSource.get();
             } catch (RuntimeException e) {

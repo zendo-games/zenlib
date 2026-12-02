@@ -4,6 +4,7 @@ import com.badlogic.gdx.utils.Array;
 import com.github.xpenatan.jparser.runtime.helper.NativeBoolArray;
 import com.github.xpenatan.jparser.runtime.helper.NativeFloatArray;
 import com.zendogames.zenlib.FramePool;
+import com.zendogames.zenlib.ZenFlag;
 import com.zendogames.zenlib.assets.Assets;
 import com.zendogames.zenlib.assets.MusicType;
 import com.zendogames.zenlib.assets.SoundType;
@@ -17,6 +18,7 @@ import com.zendogames.zenlib.ecs.movement.topdown.TopDownMotion;
 import com.zendogames.zenlib.ecs.systems.ContactSystem;
 import com.zendogames.zenlib.ecs.systems.HitSystem;
 import com.zendogames.zenlib.events.Signals;
+import com.zendogames.zenlib.input.BackgroundControllers;
 import com.zendogames.zenlib.input.InputState;
 import com.zendogames.zenlib.input.Pad;
 import com.zendogames.zenlib.input.PadAxis;
@@ -483,8 +485,7 @@ public final class DebugViews {
             @Override public void draw() {
                 var now = input.now;
                 ImGui.TextUnformatted("frame %d  time %.2f  mouse %d, %d  wheel %.0f, %.0f  gamepads %s".formatted(
-                        input.frame, input.time, now.mouseX, now.mouseY, now.wheelX, now.wheelY,
-                        input.controllerSource == null ? "off" : "polled"));
+                        input.frame, input.time, now.mouseX, now.mouseY, now.wheelX, now.wheelY, gamepadStatus(input)));
 
                 if (ImGui.BeginTable("gamepads", 4, TableFlags.TABLE)) {
                     ImGui.TableSetupColumn("Slot", ImGuiTableColumnFlags.WidthFixed);
@@ -512,6 +513,13 @@ public final class DebugViews {
                 }
             }
         };
+    }
+
+    private static String gamepadStatus(InputState input) {
+        if (input.controllerSource == null) return "off";
+        if (ZenFlag.GAMEPADS.off())         return "off (GAMEPADS flag)";
+        if (input.controllerSource instanceof BackgroundControllers source && !source.isReady()) return "starting";
+        return "polled";
     }
 
     /**
