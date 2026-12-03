@@ -19,7 +19,7 @@ import static com.zendogames.zenlib.ecs.movement.platformer.PlatformerMode.*;
  * before the sweep and returns the mode to sweep with; {@link #after} runs behind it and returns
  * the mode for the next tick.
  */
-public sealed interface PlatformerMode permits Ballistic, Dash, Launched, Ledge, Player {
+public sealed interface PlatformerMode permits Ballistic, Dash, Held, Launched, Ledge, Player {
 
     /** Control half of the tick: write velocity, acceleration and timers from intent. Returns the mode to sweep with. */
     PlatformerMode control(PlatformerMotion p, Mover m, MoveIntent intent, float dt);
@@ -31,6 +31,7 @@ public sealed interface PlatformerMode permits Ballistic, Dash, Launched, Ledge,
 
     PlatformerMode BALLISTIC = new Ballistic();
     PlatformerMode DASH      = new Dash();
+    PlatformerMode HELD      = new Held();
     PlatformerMode LAUNCHED  = new Launched();
     PlatformerMode LEDGE     = new Ledge();
     PlatformerMode PLAYER    = new Player();
@@ -77,6 +78,43 @@ public sealed interface PlatformerMode permits Ballistic, Dash, Launched, Ledge,
                 m.xVel = p.modeDir * p.tuning.maxSpeed(p.grounded);
             }
             return PLAYER;
+        }
+    }
+
+    /**
+     * Frozen in place by something else (a grab, a cutscene, a catch): no gravity, no intent, no
+     * motion, and {@link PlatformerMotion#launch} does nothing. The motion steps over its settle too,
+     * so the facts and timers stand as they were and the mover reports no contact of its own; other
+     * movers are still blocked by it. Entered with {@link PlatformerMotion#hold}, left with
+     * {@link PlatformerMotion#release} or when the hold's time runs out.
+     */
+    final class Held implements PlatformerMode {
+
+        /** See {@link PlatformerMotion#hold(float)}. */
+        static void start(PlatformerMotion p, float seconds) {
+            if (p.mode != HELD) {
+                p.resumeMode = (p.mode == BALLISTIC) ? BALLISTIC : PLAYER;
+            }
+            p.clearJump(); // nothing pressed before or during the hold fires when it ends
+            p.steerLock = 0;
+            p.modeTime  = seconds;
+            p.mode      = HELD;
+        }
+
+        @Override
+        public PlatformerMode control(PlatformerMotion p, Mover m, MoveIntent intent, float dt) {
+            p.modeTime -= dt; // an endless hold counts down from infinity
+
+            // Held: nothing moves, whatever wrote velocity since the last tick
+            m.stop();
+            m.xAccel = 0;
+            m.yAccel = 0;
+            return this;
+        }
+
+        @Override
+        public PlatformerMode after(PlatformerMotion p, Mover m, MoveIntent intent, PointI2 pos, CollisionShape shape, MoveWorld world) {
+            return (p.modeTime <= 0) ? p.resumeMode : this;
         }
     }
 
@@ -186,8 +224,10 @@ public sealed interface PlatformerMode permits Ballistic, Dash, Launched, Ledge,
             var isOnWall = !p.grounded && (p.wallDir != 0);
 
             // Wall jump: jump wanted while touching a wall in the air,
-            // 'jumped' is true when the ground / coyote jump above already took the input
-            if (wantsJump && isOnWall && !p.jumped) {
+            // 'jumped' is true when the ground / coyote jump above already took the input.
+            // Without a kick there is no wall jump: it would be a free jump straight up any wall.
+            var canWallJump = (abilities.wallJumpSpeedX() > 0);
+            if (wantsJump && isOnWall && canWallJump && !p.jumped) {
                 m.yVel       = tuning.jumpImpulse();
                 m.xVel       = -p.wallDir * abilities.wallJumpSpeedX() * tuning.unit();
                 p.facing     = -p.wallDir;
@@ -295,6 +335,9 @@ public sealed interface PlatformerMode permits Ballistic, Dash, Launched, Ledge,
         /** One-pixel probe shape. Placed through {@code probe}'s x,y args, so it is never mutated. */
         private static final CollisionShape PIXEL = new CollisionRect(0, 0, 1, 1);
 
+        /** The headroom probe shape, resized for each test: scratch, so never held across a call. */
+        private static final CollisionRect ROOM = new CollisionRect(0, 0, 1, 1);
+
         /**
          * Grabs a ledge if one is in reach: snaps the body so that its top is level with the
          * ledge and stops its movement. Returns true when the grab happened, the caller then
@@ -330,6 +373,9 @@ public sealed interface PlatformerMode permits Ballistic, Dash, Launched, Ledge,
             if (world.probe(shape, pos.x, pos.y, 0, snapY) != Block.NONE) {
                 return false; // the body does not fit there
             }
+            if (!hasHeadroom(p, pos, shape, world, ledgeY)) {
+                return false; // a lip with something over it, not a ledge to climb onto
+            }
 
             pos.y += snapY;
             m.stop();
@@ -358,6 +404,7 @@ public sealed interface PlatformerMode permits Ballistic, Dash, Launched, Ledge,
             // Jump: straight up along the wall, steer onto the ledge from the air
             if (intent.actionPressed()) {
                 m.yVel       = p.tuning.jumpImpulse();
+                m.yAccel     = p.tuning.gravity(); // as on the tick of a ground jump, so both reach the same height
                 p.jumped     = true;
                 p.jumpActive = true;
                 p.jumpCut    = false;
@@ -388,6 +435,24 @@ public sealed interface PlatformerMode permits Ballistic, Dash, Launched, Ledge,
                 isAboveClear = isClear;
             }
             return NO_LEDGE;
+        }
+
+        /**
+         * Whether the space above the ledge line is open for {@code ledgeHeadroom} body heights: over
+         * the hanging body, so it can rise, and over the ledge beside it for one body width, so it can
+         * stand there. One probe of a box two bodies wide sitting on the line.
+         */
+        private static boolean hasHeadroom(PlatformerMotion p, PointI2 pos, CollisionShape shape, MoveWorld world, int ledgeY) {
+            int left   = (int) shape.left(pos);
+            int width  = (int) shape.right(pos) - left;
+            int height = Math.round(p.tuning.abilities().ledgeHeadroom() * (shape.top(pos) - shape.bottom(pos)));
+            if (height <= 0) {
+                return true;
+            }
+
+            int x = (p.wallDir > 0) ? left : left - width; // from the body's open side to a body width into the ledge
+            ROOM.rectangle().set(0, 0, 2 * width, height);
+            return world.probe(ROOM, x, ledgeY, 0, 0) != Block.SOLID;
         }
 
         private static boolean isClear(MoveWorld world, int x, int y) {

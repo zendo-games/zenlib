@@ -2,6 +2,7 @@ package com.zendogames.zenlib.tilemap;
 
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.maps.MapObject;
+import com.badlogic.gdx.maps.MapProperties;
 import com.badlogic.gdx.maps.tiled.objects.TiledMapTileMapObject;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.utils.GdxRuntimeException;
@@ -14,6 +15,12 @@ import java.util.Arrays;
  * floats and its Tiled class as {@code type}; game properties keep the type Tiled gave them, so a
  * property left as {@code string} in Tiled is a {@code String} here, which {@link #require} reports
  * instead of throwing a {@code ClassCastException} at the call site.
+ * <p>
+ * <b>A tile object inherits from its tile</b>, as Tiled shows it: an object placed from a tile takes
+ * the tile's class and properties unless it sets its own. Tiled leaves the inherited ones out of
+ * the map file and the loader reads only the object, so {@link #type}, {@link #key},
+ * {@link #require}, {@link #get} and {@link #enumOf} look on the object first and then on its tile.
+ * A tile that says what it is ({@code class = spawner}, {@code playerNumber = 1}) is placed with one click.
  */
 public final class TiledProps {
 
@@ -24,15 +31,23 @@ public final class TiledProps {
 
     private TiledProps() {}
 
-    public static int    id(MapObject object)   { return object.getProperties().get("id", 0, Integer.class); }
-    public static String type(MapObject object) { return object.getProperties().get(TYPE, null, String.class); }
+    public static int id(MapObject object) { return object.getProperties().get("id", 0, Integer.class); }
+
+    /** The object's Tiled class, else its tile's, else null. */
+    public static String type(MapObject object) {
+        var type = object.getProperties().get(TYPE, null, String.class);
+        if (type != null && !type.isBlank()) return type;
+
+        var tile = tileProperties(object);
+        return (tile != null) ? tile.get(TYPE, null, String.class) : type;
+    }
 
     public static int x(MapObject object)      { return MathUtils.round(object.getProperties().get("x",      0f, Float.class)); }
     public static int y(MapObject object)      { return MathUtils.round(object.getProperties().get("y",      0f, Float.class)); }
     public static int width(MapObject object)  { return MathUtils.round(object.getProperties().get("width",  0f, Float.class)); }
     public static int height(MapObject object) { return MathUtils.round(object.getProperties().get("height", 0f, Float.class)); }
 
-    /** The spawner key: the object's Tiled class ({@code type}), else its name; throws when it has neither. */
+    /** The spawner key: the object's Tiled class ({@link #type}, its tile's for a tile object without one), else its name; throws when it has neither. */
     public static String key(MapObject object) {
         var type = type(object);
         if (type != null && !type.isBlank()) return type;
@@ -59,19 +74,33 @@ public final class TiledProps {
         }
     }
 
-    /** A property that must be there, with the type Tiled was asked for. */
+    /** A property that must be there, on the object or on its tile, with the type Tiled was asked for. */
     public static <T> T require(MapObject object, String name, Class<T> type) {
-        var value = object.getProperties().get(name);
+        var value = value(object, name);
         if (value == null) {
             throw new GdxRuntimeException("missing property '%s' on map object %s".formatted(name, describe(object)));
         }
         return cast(object, name, value, type);
     }
 
-    /** A property with a fallback when absent; a present value of the wrong type still throws. */
+    /** A property with a fallback when neither the object nor its tile has it; a present value of the wrong type still throws. */
     public static <T> T get(MapObject object, String name, T fallback, Class<T> type) {
-        var value = object.getProperties().get(name);
+        var value = value(object, name);
         return (value == null) ? fallback : cast(object, name, value, type);
+    }
+
+    /** The object's own value, else its tile's, else null. */
+    private static Object value(MapObject object, String name) {
+        var value = object.getProperties().get(name);
+        if (value != null) return value;
+
+        var tile = tileProperties(object);
+        return (tile != null) ? tile.get(name) : null;
+    }
+
+    /** The properties of the tile a tile object was placed from, or null for any other object. */
+    private static MapProperties tileProperties(MapObject object) {
+        return (object instanceof TiledMapTileMapObject placed && placed.getTile() != null) ? placed.getTile().getProperties() : null;
     }
 
     /** {@code 'launcher' (class launcher, id 8)}, for error messages and logs. */

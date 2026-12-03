@@ -7,7 +7,11 @@ import com.badlogic.gdx.assets.loaders.FileHandleResolver;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.maps.MapProperties;
 import com.badlogic.gdx.maps.tiled.*;
+import com.badlogic.gdx.maps.tiled.tiles.AnimatedTiledMapTile;
+import com.badlogic.gdx.maps.tiled.tiles.StaticTiledMapTile;
 import com.badlogic.gdx.utils.Array;
+import com.badlogic.gdx.utils.IntArray;
+import com.badlogic.gdx.utils.XmlReader;
 
 /**
  * The {@code TiledMap} loader {@code Assets} registers. Delegates to a {@link TmxMapLoader}
@@ -77,6 +81,26 @@ public class ZenTmxMapLoader extends AsynchronousAssetLoader<TiledMap, ZenTmxMap
         return "0".equals(value);
     }
 
+    /**
+     * {@code BaseTmxMapLoader.createAnimatedTile} making a {@link ClockedAnimatedTile}, so the map's
+     * animated tiles follow the clock of the layer that draws them. Null when the tile has no animation.
+     */
+    static AnimatedTiledMapTile clockedTile(TiledMapTileSet tileSet, TiledMapTile tile, XmlReader.Element tileElement, int firstgid) {
+        var animation = tileElement.getChildByName("animation");
+        if (animation == null) return null;
+
+        var frames    = new Array<StaticTiledMapTile>();
+        var intervals = new IntArray();
+        for (var frame : animation.getChildrenByName("frame")) {
+            frames.add((StaticTiledMapTile) tileSet.getTile(firstgid + frame.getIntAttribute("tileid")));
+            intervals.add(frame.getIntAttribute("duration"));
+        }
+
+        var animated = new ClockedAnimatedTile(intervals, frames);
+        animated.setId(tile.getId());
+        return animated;
+    }
+
     private static final class Tmx extends TmxMapLoader {
         Tmx(FileHandleResolver resolver) { super(resolver); }
 
@@ -84,6 +108,11 @@ public class ZenTmxMapLoader extends AsynchronousAssetLoader<TiledMap, ZenTmxMap
         protected void loadObjectProperty(MapProperties properties, String name, String value) {
             if (isUnsetReference(value)) return;
             super.loadObjectProperty(properties, name, value);
+        }
+
+        @Override
+        protected AnimatedTiledMapTile createAnimatedTile(TiledMapTileSet tileSet, TiledMapTile tile, XmlReader.Element tileElement, int firstgid) {
+            return clockedTile(tileSet, tile, tileElement, firstgid);
         }
     }
 
@@ -94,6 +123,11 @@ public class ZenTmxMapLoader extends AsynchronousAssetLoader<TiledMap, ZenTmxMap
         protected void loadObjectProperty(MapProperties properties, String name, String value) {
             if (isUnsetReference(value)) return;
             super.loadObjectProperty(properties, name, value);
+        }
+
+        @Override
+        protected AnimatedTiledMapTile createAnimatedTile(TiledMapTileSet tileSet, TiledMapTile tile, XmlReader.Element tileElement, int firstgid) {
+            return clockedTile(tileSet, tile, tileElement, firstgid);
         }
     }
 }

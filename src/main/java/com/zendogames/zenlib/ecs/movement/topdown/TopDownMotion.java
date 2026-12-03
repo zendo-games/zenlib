@@ -64,9 +64,19 @@ public final class TopDownMotion implements Motion {
     public void after(Mover mover, MoveIntent intent, PointI2 pos, CollisionShape shape, MoveWorld world) {
         if (shape == null) { wallX = 0; wallY = 0; return; }
         wallX = (world.probe(shape, pos.x, pos.y, -1,  0) == Block.SOLID) ? -1
-              : (world.probe(shape, pos.x, pos.y, +1,  0) == Block.SOLID) ? +1 : 0;
+                : (world.probe(shape, pos.x, pos.y, +1,  0) == Block.SOLID) ? +1 : 0;
         wallY = (world.probe(shape, pos.x, pos.y,  0, -1) == Block.SOLID) ? -1
-              : (world.probe(shape, pos.x, pos.y,  0, +1) == Block.SOLID) ? +1 : 0;
+                : (world.probe(shape, pos.x, pos.y,  0, +1) == Block.SOLID) ? +1 : 0;
+    }
+
+    /** Copies the tuning and every fact from {@code other}, for a copy stepped off-world. */
+    public TopDownMotion set(TopDownMotion other) {
+        tuning = other.tuning;
+        faceX = other.faceX;
+        faceY = other.faceY;
+        wallX = other.wallX;
+        wallY = other.wallY;
+        return this;
     }
 
     public boolean isFacingHorizontal() { return faceX != 0; }

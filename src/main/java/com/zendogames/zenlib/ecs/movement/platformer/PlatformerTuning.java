@@ -102,7 +102,8 @@ public record PlatformerTuning(
      * The optional moves, all in units and seconds. A zero duration or reach disables that ability.
      *
      * @param wallSlideSpeed   downward speed while pushing into a wall in the air; 0 disables
-     * @param wallJumpSpeedX   horizontal kick away from the wall on a wall jump
+     * @param wallJumpSpeedX   horizontal kick away from the wall on a wall jump; 0 disables the wall
+     *                         jump, and a jump pressed in the air beside a wall is then only buffered
      * @param wallJumpLockTime seconds after a wall jump during which steering is ignored
      * @param ledgeGrab        what the mover must be doing, besides a ledge being in reach, to grab it
      * @param ledgeGrabReach   units above or below the head a ledge may be; 0 disables
@@ -110,6 +111,12 @@ public record PlatformerTuning(
      * @param dashSpeed        horizontal speed during a dash
      * @param dashTime         seconds a dash lasts; 0 disables
      * @param dashCooldown     seconds after a dash before another can start
+     * @param ledgeHeadroom    open space a ledge needs above its line, in body heights, over the
+     *                         hanging body and over the ledge beside it for one body width. At 1 (the
+     *                         default) a ledge is one the mover can rise to and stand on, so the gap
+     *                         between two stacked blocks or a wall top under an overhang is not one.
+     *                         Whatever blocks the mover counts, another body standing there included.
+     *                         0 takes any lip with a clear pixel above it.
      */
     public record Abilities(
             float wallSlideSpeed,
@@ -120,8 +127,21 @@ public record PlatformerTuning(
             float ledgeRegrabTime,
             float dashSpeed,
             float dashTime,
-            float dashCooldown
+            float dashCooldown,
+            float ledgeHeadroom
     ) {
+        /** The default {@link #ledgeHeadroom}: the mover's own height. */
+        public static final float DEFAULT_LEDGE_HEADROOM = 1f;
+
+        /** With the default ledge headroom. */
+        public Abilities(float wallSlideSpeed, float wallJumpSpeedX, float wallJumpLockTime,
+                         LedgeGrab ledgeGrab, float ledgeGrabReach, float ledgeRegrabTime,
+                         float dashSpeed, float dashTime, float dashCooldown) {
+            this(wallSlideSpeed, wallJumpSpeedX, wallJumpLockTime,
+                    ledgeGrab, ledgeGrabReach, ledgeRegrabTime,
+                    dashSpeed, dashTime, dashCooldown, DEFAULT_LEDGE_HEADROOM);
+        }
+
         public enum LedgeGrab {
             /** Facing the wall, no keypress required. */
             AUTO,
@@ -143,6 +163,10 @@ public record PlatformerTuning(
                     .build();
         }
 
+        public Abilities withLedgeHeadroom(float ledgeHeadroom) {
+            return toBuilder().ledgeHeadroom(ledgeHeadroom).build();
+        }
+
         /** Starts with every ability off; name the ones the mover has. */
         public static Builder builder() {
             return new Builder();
@@ -152,7 +176,7 @@ public record PlatformerTuning(
         public Builder toBuilder() {
             return new Builder()
                     .wallSlideSpeed(wallSlideSpeed).wallJumpSpeedX(wallJumpSpeedX).wallJumpLockTime(wallJumpLockTime)
-                    .ledgeGrab(ledgeGrab).ledgeGrabReach(ledgeGrabReach).ledgeRegrabTime(ledgeRegrabTime)
+                    .ledgeGrab(ledgeGrab).ledgeGrabReach(ledgeGrabReach).ledgeRegrabTime(ledgeRegrabTime).ledgeHeadroom(ledgeHeadroom)
                     .dashSpeed(dashSpeed).dashTime(dashTime).dashCooldown(dashCooldown);
         }
 
@@ -161,6 +185,7 @@ public record PlatformerTuning(
             private float wallSlideSpeed, wallJumpSpeedX, wallJumpLockTime;
             private LedgeGrab ledgeGrab = LedgeGrab.AUTO;
             private float ledgeGrabReach, ledgeRegrabTime;
+            private float ledgeHeadroom = DEFAULT_LEDGE_HEADROOM;
             private float dashSpeed, dashTime, dashCooldown;
 
             private Builder() {}
@@ -174,6 +199,7 @@ public record PlatformerTuning(
             public Builder ledgeGrab(LedgeGrab rule)              { this.ledgeGrab = rule;                  return this; }
             public Builder ledgeGrabReach(float units)            { this.ledgeGrabReach = units;            return this; }
             public Builder ledgeRegrabTime(float seconds)         { this.ledgeRegrabTime = seconds;         return this; }
+            public Builder ledgeHeadroom(float bodyHeights)       { this.ledgeHeadroom = bodyHeights;       return this; }
 
             // dash
             public Builder dashSpeed(float unitsPerSecond)        { this.dashSpeed = unitsPerSecond;        return this; }
@@ -183,7 +209,7 @@ public record PlatformerTuning(
             public Abilities build() {
                 return new Abilities(wallSlideSpeed, wallJumpSpeedX, wallJumpLockTime,
                         ledgeGrab, ledgeGrabReach, ledgeRegrabTime,
-                        dashSpeed, dashTime, dashCooldown);
+                        dashSpeed, dashTime, dashCooldown, ledgeHeadroom);
             }
         }
     }

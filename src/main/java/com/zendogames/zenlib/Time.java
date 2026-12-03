@@ -17,7 +17,7 @@ public class Time {
     /** Seconds of unpaused time since startup. {@code double} value because {@code float} loses sub-frame precision after around a day of uptime. */
     public static double elapsed = 0;
 
-    private static long startMillis = 0;
+    private static long startMillis = TimeUtils.millis(); // until init: a headless run never calls it
     private static float pauseRemaining = 0;
 
     static void init() {

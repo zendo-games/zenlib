@@ -74,6 +74,15 @@ public class Mover implements Component {
     /** Events for the tick just stepped: -1/0/+1 when the walk on that axis was stopped, in that direction. Reset at the start of every step. */
     public int xHit, yHit;
 
+    /**
+     * The velocity each axis had when it was stopped, pixels per second, signed like {@code xHit, yHit};
+     * 0 for an axis that was not. The block zeroes {@code xVel} / {@code yVel}, so an impact speed is
+     * read here: by {@code onHitX} / {@code onHitY}, and by a {@code ContactResponder} for either mover
+     * of a BLOCKED contact, since it runs after every mover has stepped in the same tick. A mover
+     * pushing on something it already rests against reports the block with a speed of 0.
+     */
+    public float xHitVel, yHitVel;
+
     /** Optional per-axis hit reactions; null (the default) does nothing. See {@link HitCallback}. */
     public HitCallback onHitX, onHitY;
 
@@ -101,6 +110,28 @@ public class Mover implements Component {
     /** True when the motion is of (or extends) {@code clazz}. */
     public boolean is(Class<? extends Motion> clazz) {
         return clazz.isInstance(motion);
+    }
+
+    /**
+     * Copies the kinematics and this tick's events from {@code other}: everything but the {@link #motion}
+     * (final, and per mover: copy it with its own {@code set}) and the hit callbacks, so a copy stepped
+     * off-world with {@code MoveStep} never fires the original's reactions.
+     */
+    public Mover set(Mover other) {
+        xVel = other.xVel;
+        yVel = other.yVel;
+        xRem = other.xRem;
+        yRem = other.yRem;
+        xAccel = other.xAccel;
+        yAccel = other.yAccel;
+        terminalX = other.terminalX;
+        terminalY = other.terminalY;
+        passThrough = other.passThrough;
+        xHit = other.xHit;
+        yHit = other.yHit;
+        xHitVel = other.xHitVel;
+        yHitVel = other.yHitVel;
+        return this;
     }
 
     /** Sets velocity and remainders to zero. */

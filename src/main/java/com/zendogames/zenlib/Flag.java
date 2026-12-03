@@ -19,6 +19,9 @@ public interface Flag {
         return enabled;
     }
 
+    /** Back to the default (or its JVM override), with no log line. A test that changed a flag ends with this: flags are process-wide. */
+    default void reset() { state().reset(); }
+
     enum Kind { FEATURE, DEBUG }
 
     /** Mutable value of a single flag, owned by the enum constant that declares it. */

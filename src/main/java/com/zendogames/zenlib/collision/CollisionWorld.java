@@ -24,6 +24,24 @@ import com.zendogames.zenlib.ecs.components.Position;
  * var block = collision.probe(e, dx, 0);          // this entity's shape, position and blockedBy
  * if (block.isBlocked()) contacts.blocked(dx, 0, collision.lastContact());
  * }</pre>
+ * No query leaves scratch in the {@link FramePool}: each gives back what its shape tests took, so
+ * a caller may probe thousands of times in a frame (a search, a level survey).
+ * <p>
+ * <b>A game may subclass this to change what "where" means</b>: a world that wraps at its edges, a
+ * moving frame of reference, portals. Five methods are the whole surface, and everything else here
+ * and in the library goes through them:
+ * <ul>
+ *   <li>{@link #probe(CollisionShape, int, int, int, int, int, Entity)} and {@link #lastContact()}:
+ *       all a mover asks ({@code MoverWorld}, and so {@code MovementSystem} and every {@code Motion});
+ *       {@link #probe(Entity, int, int)} calls the first.</li>
+ *   <li>{@link #first} and {@link #all}: {@link #any} calls the first, {@link #detects} (and so
+ *       {@code ContactSystem}'s overlaps) the second.</li>
+ *   <li>{@link #raycast(float, float, float, float, float, int, Entity, boolean, RayHit)}: the short
+ *       overload calls it, and {@code SensorSystem} casts through both.</li>
+ * </ul>
+ * An override asks {@code super} at each place the shape also is and combines the answers; since a
+ * second {@code super.probe} overwrites the last contact, it keeps its own and overrides
+ * {@link #lastContact()} to return it.
  */
 public class CollisionWorld {
 
@@ -34,7 +52,7 @@ public class CollisionWorld {
     /** Entity behind the most recent SOLID / ONE_WAY probe result, null after a NONE. */
     private Entity lastContact;
 
-    // Scratch for probe; the pool would work, but a pixel walk can probe hundreds of times per tick. */
+    // Scratch for probe: a pixel walk can probe hundreds of times per tick
     private final PointI2 probePos    = new PointI2();
     private final PointI2 probeOffset = new PointI2();
 
@@ -65,26 +83,31 @@ public class CollisionWorld {
         var result = Block.NONE;
         Entity resultEntity = null;
 
-        var entities = family.entities();
-        for (int i = 0; i < entities.size; i++) {
-            var other = entities.get(i);
-            if (other == excluded) continue;
+        int mark = FramePool.mark(); // the shape tests take pooled scratch, all of it dead when this returns
+        try {
+            var entities = family.entities();
+            for (int i = 0; i < entities.size; i++) {
+                var other = entities.get(i);
+                if (other == excluded) continue;
 
-            var otherCol = Collider.get(other);
-            if (!otherCol.mask().in(blockedBy)) continue;
+                var otherCol = Collider.get(other);
+                if (!otherCol.mask().in(blockedBy)) continue;
 
-            var otherPos = Position.get(other);
-            if (!shape.overlaps(otherCol.shape(), pos, otherPos, offset)) continue;
+                var otherPos = Position.get(other);
+                if (!shape.overlaps(otherCol.shape(), pos, otherPos, offset)) continue;
 
-            if (otherCol.shape() instanceof CollisionAASeg seg) {
-                if (seg.blocks(shape, pos, otherPos, dx, dy)) {
-                    result = Block.ONE_WAY;
-                    resultEntity = other;
+                if (otherCol.shape() instanceof CollisionAASeg seg) {
+                    if (seg.blocks(shape, pos, otherPos, dx, dy)) {
+                        result = Block.ONE_WAY;
+                        resultEntity = other;
+                    }
+                } else {
+                    lastContact = other;
+                    return Block.SOLID;
                 }
-            } else {
-                lastContact = other;
-                return Block.SOLID;
             }
+        } finally {
+            FramePool.release(mark);
         }
 
         lastContact = resultEntity;
@@ -92,7 +115,7 @@ public class CollisionWorld {
     }
 
     /** {@link #probe} for an entity with a {@link Position} and a {@link Collider}: its shape, position and {@code blockedBy}, excluding itself. */
-    public Block probe(Entity mover, int dx, int dy) {
+    public final Block probe(Entity mover, int dx, int dy) {
         var pos = Position.get(mover);
         var col = Collider.get(mover);
         return probe(col.shape(), pos.x, pos.y, dx, dy, col.blockedBy(), mover);
@@ -107,41 +130,51 @@ public class CollisionWorld {
     // ------------------------------------------------------------------------
 
     /** True when {@code shape} moved by {@code (dx, dy)} overlaps any entity whose mask is in {@code masks}. */
-    public boolean any(CollisionShape shape, int x, int y, int dx, int dy, int masks, Entity excluded) {
+    public final boolean any(CollisionShape shape, int x, int y, int dx, int dy, int masks, Entity excluded) {
         return (first(shape, x, y, dx, dy, masks, excluded) != null);
     }
 
     /** The first overlapping entity in family order, or null. */
     public Entity first(CollisionShape shape, int x, int y, int dx, int dy, int masks, Entity excluded) {
         if (masks == 0) return null;
-        var pos    = FramePool.pi2(x, y);
-        var offset = FramePool.pi2(dx, dy);
-        var entities = family.entities();
-        for (int i = 0; i < entities.size; i++) {
-            var other = entities.get(i);
-            if (hits(other, excluded, shape, pos, offset, masks)) {
-                return other;
+        int mark = FramePool.mark();
+        try {
+            var pos    = FramePool.pi2(x, y);
+            var offset = FramePool.pi2(dx, dy);
+            var entities = family.entities();
+            for (int i = 0; i < entities.size; i++) {
+                var other = entities.get(i);
+                if (hits(other, excluded, shape, pos, offset, masks)) {
+                    return other;
+                }
             }
+            return null;
+        } finally {
+            FramePool.release(mark);
         }
-        return null;
     }
 
     /** Appends every overlapping entity to {@code out}, in family order. */
     public void all(CollisionShape shape, int x, int y, int dx, int dy, int masks, Entity excluded, Array<Entity> out) {
         if (masks == 0) return;
-        var pos    = FramePool.pi2(x, y);
-        var offset = FramePool.pi2(dx, dy);
-        var entities = family.entities();
-        for (int i = 0; i < entities.size; i++) {
-            var other = entities.get(i);
-            if (hits(other, excluded, shape, pos, offset, masks)) {
-                out.add(other);
+        int mark = FramePool.mark();
+        try {
+            var pos    = FramePool.pi2(x, y);
+            var offset = FramePool.pi2(dx, dy);
+            var entities = family.entities();
+            for (int i = 0; i < entities.size; i++) {
+                var other = entities.get(i);
+                if (hits(other, excluded, shape, pos, offset, masks)) {
+                    out.add(other);
+                }
             }
+        } finally {
+            FramePool.release(mark);
         }
     }
 
     /** {@link #all} at the entity's own position against its {@code detects} masks: what it is touching now. */
-    public void detects(Entity mover, Array<Entity> out) {
+    public final void detects(Entity mover, Array<Entity> out) {
         var pos = Position.get(mover);
         var col = Collider.get(mover);
         all(col.shape(), pos.x, pos.y, 0, 0, col.detects(), mover, out);
@@ -158,7 +191,7 @@ public class CollisionWorld {
      * distance zero; a one-way segment is hit from either side and reported as ONE_WAY (perception sees
      * the platform, the mover's one-way rule stays in {@link #probe}). Every candidate is tested, no broadphase.
      */
-    public boolean raycast(float ox, float oy, float dirX, float dirY, float range, int masks, Entity excluded, RayHit out) {
+    public final boolean raycast(float ox, float oy, float dirX, float dirY, float range, int masks, Entity excluded, RayHit out) {
         return raycast(ox, oy, dirX, dirY, range, masks, excluded, /*throughOneWays*/ false, out);
     }
 

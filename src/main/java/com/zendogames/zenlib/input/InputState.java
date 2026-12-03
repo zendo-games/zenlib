@@ -26,6 +26,11 @@ import static com.badlogic.gdx.Application.ApplicationType;
  * come from {@link #controllerSource}, null by default so a headless or controller-less process polls
  * nothing; {@code ZenGame} installs {@link #platformControllers()}. {@code ZenFlag.GAMEPADS} off polls
  * nothing whatever the source is.
+ * <p>
+ * <b>A gamepad keeps its slot.</b> A controller takes the lowest empty slot when it first shows up
+ * and stays there until it disconnects, whatever happens to the source's list meanwhile (gdx-controllers
+ * closes its list up when a pad is unplugged). So a binding made with {@code pad(1, ...)} reads the
+ * same physical pad for as long as it is plugged in, and a pad plugged back in takes the lowest gap.
  */
 public final class InputState {
 
@@ -41,11 +46,14 @@ public final class InputState {
     public double time;
 
     /**
-     * Where {@link #step} finds the gamepads, in slot order; null polls none, and it is not asked while
-     * {@code ZenFlag.GAMEPADS} is off. A source that throws (gdx-controllers without its platform jar)
-     * is reported once with {@code Log.error} and set to null.
+     * Where {@link #step} finds the connected gamepads, in any order (nulls are skipped); null polls
+     * none, and it is not asked while {@code ZenFlag.GAMEPADS} is off. A source that throws
+     * (gdx-controllers without its platform jar) is reported once with {@code Log.error} and set to null.
      */
     public Supplier<Array<Controller>> controllerSource;
+
+    /** The controller in each slot, null where there is none. */
+    private final Controller[] slots = new Controller[DeviceState.GAMEPADS];
 
     /**
      * {@code Controllers::getControllers} where gdx-controllers has a backend (desktop and web), else null.
@@ -117,6 +125,11 @@ public final class InputState {
         return now.anyPressed();
     }
 
+    /** The controller in {@code slot} as of the last {@link #step}, or null: for its name, its unique id, a rumble. */
+    public Controller controller(int slot) {
+        return (slot >= 0 && slot < slots.length) ? slots[slot] : null;
+    }
+
     private void pollGamepads() {
         var controllers = (Array<Controller>) null;
         if (controllerSource != null && ZenFlag.GAMEPADS.on()) {
@@ -127,13 +140,45 @@ public final class InputState {
                 controllerSource = null;
             }
         }
+        assignSlots(controllers);
         for (int slot = 0; slot < DeviceState.GAMEPADS; slot++) {
-            var controller = (controllers != null && slot < controllers.size) ? controllers.get(slot) : null;
-            if (controller != null && controller.isConnected()) {
+            var controller = slots[slot];
+            if (controller != null) {
                 now.gamepads[slot].poll(controller, last.gamepads[slot]);
             } else {
                 now.gamepads[slot].disconnect(last.gamepads[slot]);
             }
         }
+    }
+
+    /**
+     * Brings {@link #slots} up to date with the connected controllers: a slot is emptied when its
+     * controller has left the list or reports itself disconnected, and each controller without a slot
+     * takes the lowest empty one. With every slot taken, one more controller waits for a slot.
+     */
+    private void assignSlots(Array<Controller> controllers) {
+        for (int slot = 0; slot < slots.length; slot++) {
+            var held = slots[slot];
+            if (held == null) continue;
+            var present = (controllers != null) && held.isConnected() && controllers.contains(held, true);
+            if (!present) slots[slot] = null;
+        }
+        if (controllers == null) return;
+
+        for (int i = 0; i < controllers.size; i++) {
+            var controller = controllers.get(i);
+            if (controller == null || !controller.isConnected() || slotOf(controller) >= 0) continue;
+            int empty = slotOf(null);
+            if (empty < 0) return;
+            slots[empty] = controller;
+        }
+    }
+
+    /** The slot holding {@code controller} (null finds the lowest empty one), or -1. */
+    private int slotOf(Controller controller) {
+        for (int slot = 0; slot < slots.length; slot++) {
+            if (slots[slot] == controller) return slot;
+        }
+        return -1;
     }
 }

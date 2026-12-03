@@ -154,7 +154,7 @@ public final class DeviceState {
     public int mouseX, mouseY;
     /** This frame's scroll, summed over its events; zero after {@link InputState#endFrame}. */
     public float wheelX, wheelY;
-    /** {@value #GAMEPADS} slots, by position in the controller list. */
+    /** {@value #GAMEPADS} slots; a controller keeps the one it first got until it disconnects (see {@link InputState}). */
     public final Gamepad[] gamepads = new Gamepad[GAMEPADS];
 
     DeviceState() {

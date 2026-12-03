@@ -207,7 +207,7 @@ public class Tilemap implements Component {
             layerEntities.add(world.createEntity()
                     .add(new Name("layer:" + layer.name()))
                     .add(new Position(0, 0))
-                    .add(new TileLayer(renderer, camera, layer)));
+                    .add(new TileLayer(renderer, camera, layer).animateOn(world.step)));
         }
 
         imageEntities.clear();

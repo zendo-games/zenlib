@@ -23,6 +23,8 @@ public final class MoveStep {
         // Events from the last tick are consumed, this tick writes its own
         mover.xHit = 0;
         mover.yHit = 0;
+        mover.xHitVel = 0;
+        mover.yHitVel = 0;
 
         mover.motion.control(mover, intent, dt);
 
@@ -39,7 +41,8 @@ public final class MoveStep {
      * constant acceleration), truncated to whole pixels with the fraction carried in the remainder,
      * so the integer position is always the floor of the exact trajectory. Each pixel is probed
      * before it is taken; a block stops the walk, zeroes velocity and remainder, and reports the
-     * hit direction in {@code xHit}/{@code yHit}. On the x axis a blocked pixel may instead be
+     * hit direction in {@code xHit}/{@code yHit} with the velocity it stopped in {@code xHitVel}/
+     * {@code yHitVel}. On the x axis a blocked pixel may instead be
      * stepped over when the motion's stepUp reach allows it (ramps, low lips).
      */
     private static void sweep(Mover mover, PointI2 pos, CollisionShape shape, MoveWorld world, MoveIntent intent, boolean isAxisX, int stepUp, int slide, float dt) {
@@ -73,7 +76,7 @@ public final class MoveStep {
         for (int i = 0; i < steps; i++) {
             var block   = world.probe(shape, pos.x, pos.y, dx, dy);
             var blocked = (block == Block.SOLID)
-                       || (block == Block.ONE_WAY && !mover.passThrough);
+                    || (block == Block.ONE_WAY && !mover.passThrough);
 
             if (blocked && stepUp > 0) {
                 // A low obstruction (a ramp's slope, a lip no taller than the reach): lift over it and keep walking
@@ -96,10 +99,10 @@ public final class MoveStep {
             if (blocked) {
                 // Let the world record who stopped us, then stop all movement on this axis
                 world.onBlocked(dx, dy);
+                if (isAxisX) { mover.xHit = dir; mover.xHitVel = vel; }
+                else         { mover.yHit = dir; mover.yHitVel = vel; }
                 vel = 0;
                 rem = 0;
-                if (isAxisX) mover.xHit = dir;
-                else         mover.yHit = dir;
                 break;
             }
 

@@ -18,6 +18,9 @@ public class SimulationStep {
     /** Ticks stepped so far; one per {@link Tick#step} call. */
     public int tick = 0;
 
+    /** Seconds stepped so far, the sum of every tick's dt: the simulation's own clock, which stands still through a pause or {@code FRAME_STEP}. */
+    public double time = 0;
+
     private float accumulator = 0f;
     private boolean stepRequested = false;
 
@@ -40,6 +43,7 @@ public class SimulationStep {
             if (stepRequested) {
                 tick.step(FIXED_DT);
                 this.tick++;
+                this.time += FIXED_DT;
             }
             stepRequested = false;
             alpha = 1f;
@@ -49,6 +53,7 @@ public class SimulationStep {
         if (ZenFlag.FIXED_TIMESTEP.off()) {
             tick.step(dt);
             this.tick++;
+            this.time += dt;
             alpha = 1f;
             return;
         }
@@ -58,6 +63,7 @@ public class SimulationStep {
         while (accumulator >= FIXED_DT && steps < MAX_SUBSTEPS) {
             tick.step(FIXED_DT);
             this.tick++;
+            this.time += FIXED_DT;
             accumulator -= FIXED_DT;
             steps++;
         }

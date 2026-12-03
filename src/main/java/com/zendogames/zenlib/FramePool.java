@@ -8,6 +8,8 @@ import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.DefaultPool;
 import com.badlogic.gdx.utils.DefaultPool.PoolSupplier;
+import com.badlogic.gdx.utils.GdxRuntimeException;
+import com.badlogic.gdx.utils.IntArray;
 import com.badlogic.gdx.utils.Pool;
 import com.github.tommyettinger.gdcrux.PointF2;
 import com.github.tommyettinger.gdcrux.PointI2;
@@ -30,6 +32,18 @@ import java.util.function.Consumer;
  * <p>
  * Games add their own types with {@link #register(PoolSupplier, Consumer)} and obtain them
  * with {@link #obtain(Type)}; see the library's own types below for the pattern.
+ * <p>
+ * Code that takes a lot of scratch inside one frame (a search stepping movers off-world, a level
+ * survey) gives it back early with {@link #mark()} and {@link #release(int)}:
+ * <pre>{@code
+ * int mark = FramePool.mark();
+ * try {
+ *     // everything obtained in here is dead when the block ends
+ * } finally {
+ *     FramePool.release(mark);
+ * }
+ * }</pre>
+ * {@code CollisionWorld}'s queries do that themselves, so a probe leaves nothing behind.
  */
 public final class FramePool {
 
@@ -80,6 +94,11 @@ public final class FramePool {
         void reset() {
             pool.freeAll(active);
             active.clear();
+        }
+
+        /** Frees the object handed out most recently. */
+        void releaseLast() {
+            pool.free(active.pop());
         }
 
         void clear() {
@@ -136,6 +155,9 @@ public final class FramePool {
 
     private final Array<Slot<?>> slots = new Array<>();
 
+    /** The slot index of every object handed out since the last reset, in order; a mark is a size of this list. */
+    private final IntArray handedOut = new IntArray(256);
+
     private FramePool() {}
 
     @SuppressWarnings("unchecked")
@@ -149,7 +171,9 @@ public final class FramePool {
 
     /** Returns a scratch object of a registered type, valid until the next frame's update. */
     public static <T> T obtain(Type<T> type) {
-        return get().slot(type).obtain();
+        var pool = get();
+        pool.handedOut.add(type.index);
+        return pool.slot(type).obtain();
     }
 
     /** Highest number of objects of this type freed in one frame so far, for debug display. */
@@ -167,22 +191,53 @@ public final class FramePool {
         return get().slot(type).pool.getFree();
     }
 
-    /** Frees everything obtained since the last call. {@code ZenGame} calls this once per update. */
-    static void resetAll() {
-        var slots = get().slots;
-        for (int i = 0; i < slots.size; i++) {
-            var slot = slots.get(i);
+    /**
+     * The current point in the frame's scratch, to hand to {@link #release}. Marks nest: an inner block
+     * marks and releases inside an outer one. A mark is only good until the next {@link #resetAll}.
+     */
+    public static int mark() {
+        return get().handedOut.size;
+    }
+
+    /**
+     * Frees every object obtained since {@code mark}, of every type, most recent first. The caller
+     * vouches that none of them is still in use: nothing obtained inside the block may be returned
+     * from it or stored. Objects obtained before the mark are untouched.
+     */
+    public static void release(int mark) {
+        var pool = get();
+        var handedOut = pool.handedOut;
+        if (mark < 0 || mark > handedOut.size) {
+            throw new GdxRuntimeException("FramePool: release(%d) with %d objects handed out, the mark is from before a reset".formatted(mark, handedOut.size));
+        }
+        for (int i = handedOut.size - 1; i >= mark; i--) {
+            pool.slots.get(handedOut.get(i)).releaseLast();
+        }
+        handedOut.truncate(mark);
+    }
+
+    /**
+     * Frees everything obtained since the last call. {@code ZenGame} calls this once per update, and game
+     * code never does. Public for what steps a world without a {@code ZenGame}: a headless test or a
+     * tool calls it once per simulated frame, or its scratch is never freed.
+     */
+    public static void resetAll() {
+        var pool = get();
+        for (int i = 0; i < pool.slots.size; i++) {
+            var slot = pool.slots.get(i);
             slot.reset();
         }
+        pool.handedOut.clear();
     }
 
     /** Frees everything and drops the pooled objects, so a second {@code Zen.init} starts clean. */
     static void init() {
-        var slots = get().slots;
-        for (int i = 0; i < slots.size; i++) {
-            var slot = slots.get(i);
+        var pool = get();
+        for (int i = 0; i < pool.slots.size; i++) {
+            var slot = pool.slots.get(i);
             slot.clear();
         }
+        pool.handedOut.clear();
     }
 
     // ------------------------------------------------------------------------

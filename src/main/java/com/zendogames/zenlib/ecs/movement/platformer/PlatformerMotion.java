@@ -16,8 +16,10 @@ import com.zendogames.zenlib.ecs.movement.MoveWorld;
  * which is a mutable field so a game can swap in another {@link PlatformerTuning} at any time.
  * <p>
  * Game code reads the facts for presentation ({@code grounded, landed, facing}) through
- * {@code Mover.get(entity).motion(PlatformerMotion.class)} and pushes the mover around with
- * {@link #launch}.
+ * {@code Mover.get(entity).motion(PlatformerMotion.class)} and takes the mover over from outside
+ * with {@link #launch} (thrown), {@link #hold} (frozen in place) and {@link #release} (lets go of a
+ * ledge or a hold). {@link #mode} is a public field and may be written as well, when a game knows
+ * what the mode it leaves would have cleaned up.
  */
 public final class PlatformerMotion implements Motion {
 
@@ -35,6 +37,9 @@ public final class PlatformerMotion implements Motion {
 
     /** The mode's direction, -1/+1, mode-defined meaning. */
     public int modeDir;
+
+    /** What a hold hands back to: {@link PlatformerMode#BALLISTIC} for a body that was ballistic when held, else {@link PlatformerMode#PLAYER}. */
+    public PlatformerMode resumeMode = PlatformerMode.PLAYER;
 
     // ------------------------------------------------------------------------
     // Timers, seconds remaining
@@ -111,6 +116,11 @@ public final class PlatformerMotion implements Motion {
 
     @Override
     public void after(Mover mover, MoveIntent intent, PointI2 pos, CollisionShape shape, MoveWorld world) {
+        if (mode == PlatformerMode.HELD) {
+            // Frozen: the facts stand as they were and nothing is reported until the hold ends
+            mode = mode.after(this, mover, intent, pos, shape, world);
+            return;
+        }
         settle(mover, pos, shape, world);
         reportPush(mover, intent, pos, shape, world);
         mode = mode.after(this, mover, intent, pos, shape, world);
@@ -145,6 +155,9 @@ public final class PlatformerMotion implements Motion {
         if (grounded && !wasGrounded) {
             landed     = true;
             jumpActive = false;
+            if (mover.yHit != -1) {
+                mover.yHitVel = Math.min(mover.yVel, 0f); // a flush landing: the sweep never stopped it, so the speed is still here
+            }
             if (mover.yVel < 0) {
                 mover.yVel = 0;
             }
@@ -191,6 +204,7 @@ public final class PlatformerMotion implements Motion {
         if (wallDir == 0 || intent.moveX() != wallDir || mover.xHit != 0) return;
         if (world.probe(shape, pos.x, pos.y, wallDir, 0) != Block.SOLID) return;
         mover.xHit = wallDir;
+        mover.xHitVel = (mover.xVel * wallDir > 0) ? mover.xVel : 0f; // the speed of a flush arrival; 0 on every later tick of pushing
         mover.xVel = 0; // a block stops the axis, as the sweep's does
         mover.xRem = 0;
         world.onBlocked(wallDir, 0); // must directly follow the probe: reads the world's last contact
@@ -212,9 +226,77 @@ public final class PlatformerMotion implements Motion {
      * Throws the mover {@code dist} units sideways over an arc {@code height} units high; both hold
      * exactly on flat ground when {@code lock} is 1. {@code lock} (0..1) is the fraction of the arc
      * flown without control. The mode is {@link PlatformerMode#LAUNCHED} until it lands or the lock runs out.
+     * Does nothing while the mover {@link #isHeld()}: {@link #release} it first.
      */
     public void launch(Mover mover, int dir, float dist, float height, float lock) {
+        if (isHeld()) return;
         PlatformerMode.Launched.start(this, mover, dir, dist, height, lock);
+    }
+
+    /**
+     * Freezes the mover where it is, whatever mode it was in (falling, launched, on a ledge), until
+     * {@link #release}: {@link PlatformerMode#HELD}, from the next tick on. For a catch, a grab the
+     * mover may break out of, a cutscene.
+     */
+    public void hold() {
+        hold(Float.POSITIVE_INFINITY);
+    }
+
+    /** {@link #hold()} that lets go by itself after {@code seconds}. Holding a held mover restarts the time. */
+    public void hold(float seconds) {
+        PlatformerMode.Held.start(this, seconds);
+    }
+
+    public boolean isHeld() {
+        return mode == PlatformerMode.HELD;
+    }
+
+    /**
+     * Lets go from outside: ends a ledge hang, with the regrab lock the hanger's own release sets so it
+     * does not catch the same ledge on the way down, or ends a hold. The mover falls from where it is,
+     * back under its usual control. Returns false when it was neither hanging nor held.
+     */
+    public boolean release() {
+        if (mode == PlatformerMode.LEDGE) {
+            ledgeRegrabLock = tuning.abilities().ledgeRegrabTime();
+            mode = PlatformerMode.PLAYER;
+            return true;
+        }
+        if (mode == PlatformerMode.HELD) {
+            mode = resumeMode;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Copies the tuning, the mode and every fact, timer and event from {@code other}, so that this
+     * motion steps exactly as that one would: for a copy of a mover stepped off-world with
+     * {@code MoveStep}, beside {@code Mover.set}.
+     */
+    public PlatformerMotion set(PlatformerMotion other) {
+        tuning = other.tuning;
+        mode = other.mode;
+        modeTime = other.modeTime;
+        modeDir = other.modeDir;
+        resumeMode = other.resumeMode;
+        dashCooldown = other.dashCooldown;
+        steerLock = other.steerLock;
+        ledgeRegrabLock = other.ledgeRegrabLock;
+        dt = other.dt;
+        facing = other.facing;
+        grounded = other.grounded;
+        wasGrounded = other.wasGrounded;
+        onOneWay = other.onOneWay;
+        wallDir = other.wallDir;
+        jumpActive = other.jumpActive;
+        jumpCut = other.jumpCut;
+        dropping = other.dropping;
+        jumpBuffer = other.jumpBuffer;
+        coyote = other.coyote;
+        jumped = other.jumped;
+        landed = other.landed;
+        return this;
     }
 
     /** Clears every jump helper and timer, for a respawn or a mode that takes full control. */
