@@ -5,7 +5,7 @@ import static com.zendogames.zenlib.Flag.Kind.FEATURE;
 
 // @formatter:off
 public enum ZenFlag implements Flag {
-      GLOBAL           (true,  FEATURE) // master switch
+    GLOBAL           (true,  FEATURE) // master switch
     , FIXED_TIMESTEP   (true,  FEATURE)
     , LOG_INFO         (true,  FEATURE)
     , LOG_DEBUG        (false, FEATURE)
@@ -16,6 +16,7 @@ public enum ZenFlag implements Flag {
     , LOG_AUDIO        (false, FEATURE) // one line per sound start, refusal, pause and music change
     , LOG_COMBAT       (false, FEATURE) // one line per HitSystem strike
     , LOG_EVENTS       (false, FEATURE) // one line per Signal dispatch
+    , LOG_FRAMES       (false, FEATURE) // one line per hitch: a frame longer than 1.5 display intervals
     , RENDER_INTERP    (true,  FEATURE)
     , RENDER_FBO       (true,  FEATURE)
     , GAMEPADS         (true,  FEATURE) // off: no gamepad is read; off from the start (-Dflag.gamepads=false), gdx-controllers and SDL never load

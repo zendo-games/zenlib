@@ -177,6 +177,7 @@ public abstract class ZenGame extends ApplicationAdapter {
 
         // Update things that must update every tick, these keep running through a Time.pauseFor
         FramePool.resetAll();
+        debugUI.frameTimes.sample(currentScreen.simulationStep);
         tween.update(frameDt);
         Audio.update(frameDt);
         windowCamera.update();

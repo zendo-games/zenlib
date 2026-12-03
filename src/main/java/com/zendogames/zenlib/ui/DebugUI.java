@@ -14,8 +14,14 @@ import imgui.enums.ImGuiTreeNodeFlags;
  * the current screen lists in {@code ZenScreen.debugViews}, and the frame pool last. Owned by
  * {@code ZenGame} as {@code debugUI}; drawn once per frame from {@code ZenGame.draw()}. ImGui
  * keeps each header's open state by title for the life of the process.
+ * <p>
+ * The {@link #frameTimes} window is drawn with it, in a corner of its own: it is told where this
+ * window is so that it keeps off it.
  */
 public class DebugUI {
+
+    /** Frame pacing in a small window of its own; {@code ZenGame} samples it every frame. */
+    public final FrameTimeWindow frameTimes = new FrameTimeWindow();
 
     private final Array<DebugView> pinned = new Array<>();
     private final DebugView framePool = DebugViews.framePool();
@@ -34,7 +40,7 @@ public class DebugUI {
         return this;
     }
 
-    /** Draws the window with the pinned views, {@code views}, then the frame pool. */
+    /** Draws the window with the pinned views, {@code views}, then the frame pool; then the frame time window. */
     public void render(Array<DebugView> views) {
         ImGui.SetNextWindowCollapsed(true, ImGuiCond.Once);
         ImGui.SetNextWindowPos(ImTemp.ImVec2_1(0, 0), ImGuiCond.Once);
@@ -45,13 +51,25 @@ public class DebugUI {
         }
         ImGui.Begin("Debug");
         collapsed = ImGui.IsWindowCollapsed();
+        var position = ImGui.GetWindowPos(); // one shared ImVec2: read before the next call that returns one
+        float x = position.get_x();
+        float y = position.get_y();
+        float width  = ImGui.GetWindowWidth();
+        float height = ImGui.GetWindowHeight(); // the title bar's while collapsed
         {
+            ImGuiTools.frameTimes.setValue(0, frameTimes.visible);
+            if (ImGui.Checkbox("frame times", ImGuiTools.frameTimes)) {
+                frameTimes.visible = ImGuiTools.frameTimes.getValue(0);
+            }
             tools();
             for (int i = 0; i < pinned.size; i++) section(pinned.get(i));
             for (int i = 0; i < views.size;  i++) section(views.get(i));
             section(framePool);
         }
         ImGui.End();
+
+        frameTimes.debugWindow(x, y, width, height, collapsed);
+        frameTimes.draw();
     }
 
     private void section(DebugView view) {
@@ -65,7 +83,7 @@ public class DebugUI {
 
     private void tools() {
         if (!ImGui.CollapsingHeader("ImGui Tools")) return;
-                          ImGui.Checkbox("demo",      ImGuiTools.demo);
+        ImGui.Checkbox("demo",      ImGuiTools.demo);
         ImGui.SameLine(); ImGui.Checkbox("metrics",   ImGuiTools.metrics);
         ImGui.SameLine(); ImGui.Checkbox("debug-log", ImGuiTools.debugLog);
         ImGui.SameLine(); ImGui.Checkbox("id-stack",  ImGuiTools.idStack);
@@ -89,5 +107,6 @@ public class DebugUI {
         static final NativeBoolArray idStack  = new NativeBoolArray(1);
         static final NativeBoolArray about    = new NativeBoolArray(1);
         static final NativeBoolArray styles   = new NativeBoolArray(1);
+        static final NativeBoolArray frameTimes = new NativeBoolArray(1);
     }
 }

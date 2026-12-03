@@ -23,6 +23,7 @@ import com.zendogames.zenlib.assets.ZenFont;
 import com.zendogames.zenlib.events.Subscriptions;
 import com.zendogames.zenlib.input.ScreenInputProcessor;
 import com.zendogames.zenlib.render.WorldView;
+import com.zendogames.zenlib.sim.SimulationStep;
 import com.zendogames.zenlib.ui.DebugView;
 import space.earlygrey.shapedrawer.ShapeDrawer;
 
@@ -51,6 +52,12 @@ public abstract class ZenScreen implements Screen {
 
     /** True while this screen is either side of a screen transition. */
     public boolean transitioning = false;
+
+    /**
+     * The screen's simulation, when it has one: set it to {@code world.step} and the frame time window
+     * counts ticks per frame and names the tick of a hitch. Null (the default) leaves those lines out.
+     */
+    public SimulationStep simulationStep;
 
     public ZenScreen(ZenGame game) {
         this.game = game;
