@@ -1,11 +1,28 @@
 package com.zendogames.zenlib.ecs.movement.platformer;
 
+import com.badlogic.gdx.utils.GdxRuntimeException;
+
 /**
  * Tuning for a 2d platformer mover, in designer units ({@link #unit} pixels, typically one tile)
  * and seconds. Physics values are derived on demand, so a game swaps a whole tuning on its
  * {@link PlatformerMotion#tuning} (a power-up, a level with low gravity) or copies one with a
  * field changed, e.g. {@link #withJumpHeight}. Nothing in the library is fixed: the presets
  * {@link #player} and {@link #ballistic} take the game's unit and are only examples.
+ * <p>
+ * A tuning is written with its {@link #builder}, one named value at a time. What is left out keeps
+ * the {@link #player} preset's movement, with no abilities:
+ * <pre>{@code
+ * static final PlatformerTuning HERO = PlatformerTuning.builder(UNIT)
+ *         .groundSpeed(7).groundAccelTime(0.1f).groundStopTime(0.1f)
+ *         .airSpeed(8).airAccelTime(0.2f).airStopTime(0.2f)
+ *         .jumpHeight(5).jumpTimeToPeak(0.38f)
+ *         .abilities(Abilities.builder()
+ *                 .wallSlideSpeed(6).wallJumpSpeedX(10).wallJumpLockTime(0.2f)
+ *                 .dashSpeed(20).dashTime(0.2f).dashCooldown(0.4f))
+ *         .build();
+ *
+ * var floaty = HERO.toBuilder().jumpTimeToPeak(0.6f).fallGravityMultiplier(1f).build();
+ * }</pre>
  * <p>
  * Jump physics follow Kyle Pittman's
  * <a href="https://media.gdcvault.com/gdc2016/Presentations/Pittman_Kyle_BuildingBetterJump.pdf">
@@ -112,17 +129,62 @@ public record PlatformerTuning(
             PUSH
         }
 
-        public static final Abilities NONE = new Abilities(0, 0, 0, LedgeGrab.AUTO, 0, 0, 0, 0, 0);
+        /** No abilities: what {@link #builder()} builds when nothing is set. */
+        public static final Abilities NONE = builder().build();
 
         /**
          * Every ability on, with the values the demo hero uses.
          */
         public static Abilities all() {
-            return new Abilities(
-                    6, 20, 0.2f,                  // wall: slide speed, jump speed x, jump steer-lock time
-                    LedgeGrab.PUSH, 0.25f, 0.1f,  // ledge: grab rule, reach, regrab time
-                    40, 0.2f, 0.4f                // dash: speed, time, cooldown
-            );
+            return builder()
+                    .wallSlideSpeed(6).wallJumpSpeedX(20).wallJumpLockTime(0.2f)
+                    .ledgeGrab(LedgeGrab.PUSH).ledgeGrabReach(0.25f).ledgeRegrabTime(0.1f)
+                    .dashSpeed(40).dashTime(0.2f).dashCooldown(0.4f)
+                    .build();
+        }
+
+        /** Starts with every ability off; name the ones the mover has. */
+        public static Builder builder() {
+            return new Builder();
+        }
+
+        /** A builder holding these values, for a copy with a few of them changed. */
+        public Builder toBuilder() {
+            return new Builder()
+                    .wallSlideSpeed(wallSlideSpeed).wallJumpSpeedX(wallJumpSpeedX).wallJumpLockTime(wallJumpLockTime)
+                    .ledgeGrab(ledgeGrab).ledgeGrabReach(ledgeGrabReach).ledgeRegrabTime(ledgeRegrabTime)
+                    .dashSpeed(dashSpeed).dashTime(dashTime).dashCooldown(dashCooldown);
+        }
+
+        /** One setter per component, named as the component is; see the record's parameters for what each means. */
+        public static final class Builder {
+            private float wallSlideSpeed, wallJumpSpeedX, wallJumpLockTime;
+            private LedgeGrab ledgeGrab = LedgeGrab.AUTO;
+            private float ledgeGrabReach, ledgeRegrabTime;
+            private float dashSpeed, dashTime, dashCooldown;
+
+            private Builder() {}
+
+            // wall
+            public Builder wallSlideSpeed(float unitsPerSecond)   { this.wallSlideSpeed = unitsPerSecond;   return this; }
+            public Builder wallJumpSpeedX(float unitsPerSecond)   { this.wallJumpSpeedX = unitsPerSecond;   return this; }
+            public Builder wallJumpLockTime(float seconds)        { this.wallJumpLockTime = seconds;        return this; }
+
+            // ledge
+            public Builder ledgeGrab(LedgeGrab rule)              { this.ledgeGrab = rule;                  return this; }
+            public Builder ledgeGrabReach(float units)            { this.ledgeGrabReach = units;            return this; }
+            public Builder ledgeRegrabTime(float seconds)         { this.ledgeRegrabTime = seconds;         return this; }
+
+            // dash
+            public Builder dashSpeed(float unitsPerSecond)        { this.dashSpeed = unitsPerSecond;        return this; }
+            public Builder dashTime(float seconds)                { this.dashTime = seconds;                return this; }
+            public Builder dashCooldown(float seconds)            { this.dashCooldown = seconds;            return this; }
+
+            public Abilities build() {
+                return new Abilities(wallSlideSpeed, wallJumpSpeedX, wallJumpLockTime,
+                        ledgeGrab, ledgeGrabReach, ledgeRegrabTime,
+                        dashSpeed, dashTime, dashCooldown);
+            }
         }
     }
 
@@ -130,29 +192,27 @@ public record PlatformerTuning(
     // Presets: examples a game may use as a starting point
     // ------------------------------------------------------------------------
 
-    /** A responsive hero with every ability, {@code unit} pixels per tile. */
+    /** A responsive hero with every ability, {@code unit} pixels per tile. Written out in full: it is the one to copy from. */
     public static PlatformerTuning player(float unit) {
-        return new PlatformerTuning(
-                unit,
-                12, 0.12f, 0.1f,        // ground: speed (units/s), accel time, stop time
-                11, 0.25f, 0.3f, 22,    // air: speed, accel time, stop time, max fall speed
-                5, 0.38f,               // jump: apex height (units), time to peak
-                2.5f, 2f,               // gravity multipliers: jump cut, fall
-                0.1f, 0.12f,            // jump helpers: buffer time, coyote time
-                Abilities.all()
-        );
+        return builder(unit)
+                .groundSpeed(12).groundAccelTime(0.12f).groundStopTime(0.1f)
+                .airSpeed(11).airAccelTime(0.25f).airStopTime(0.3f)
+                .maxFallSpeed(22)
+                .jumpHeight(5).jumpTimeToPeak(0.38f)
+                .jumpCutGravityMultiplier(2.5f).fallGravityMultiplier(2f)
+                .jumpBufferTime(0.1f).coyoteTime(0.12f)
+                .abilities(Abilities.all())
+                .build();
     }
 
     /** A thrown or dropped body under the same gravity as {@link #player}; the steering fields are unread by {@link PlatformerMode#BALLISTIC}. */
     public static PlatformerTuning ballistic(float unit) {
-        return new PlatformerTuning(
-                unit,
-                0, 1, 1,                // ground: unread
-                0, 1, 1, 22,            // air: unread apart from max fall speed
-                5, 0.38f,               // jump: same as player(), so the body falls under the player's gravity
-                1f, 1f, 0, 0,           // multipliers and helpers: unread
-                Abilities.NONE
-        );
+        return builder(unit) // the jump and the max fall speed stay the player's, so the body falls under the player's gravity
+                .groundSpeed(0).groundAccelTime(1).groundStopTime(1)    // unread
+                .airSpeed(0).airAccelTime(1).airStopTime(1)             // unread
+                .jumpCutGravityMultiplier(1).fallGravityMultiplier(1)   // unread
+                .jumpBufferTime(0).coyoteTime(0)                        // unread
+                .build();
     }
 
     // ------------------------------------------------------------------------
@@ -160,17 +220,92 @@ public record PlatformerTuning(
     // ------------------------------------------------------------------------
 
     public PlatformerTuning withJumpHeight(float jumpHeight) {
-        return new PlatformerTuning(unit, groundSpeed, groundAccelTime, groundStopTime,
-                airSpeed, airAccelTime, airStopTime, maxFallSpeed,
-                jumpHeight, jumpTimeToPeak, jumpCutGravityMultiplier, fallGravityMultiplier,
-                jumpBufferTime, coyoteTime, abilities, jumpApexClearance);
+        return toBuilder().jumpHeight(jumpHeight).build();
     }
 
     public PlatformerTuning withAbilities(Abilities abilities) {
-        return new PlatformerTuning(unit, groundSpeed, groundAccelTime, groundStopTime,
-                airSpeed, airAccelTime, airStopTime, maxFallSpeed,
-                jumpHeight, jumpTimeToPeak, jumpCutGravityMultiplier, fallGravityMultiplier,
-                jumpBufferTime, coyoteTime, abilities, jumpApexClearance);
+        return toBuilder().abilities(abilities).build();
+    }
+
+    // ------------------------------------------------------------------------
+    // Builder
+    // ------------------------------------------------------------------------
+
+    /**
+     * Starts a tuning in {@code unit} pixels per tuning unit. Every value not set keeps the
+     * {@link #player} preset's (its ground, air and jump numbers), except the abilities: there are
+     * none until {@link Builder#abilities} names them.
+     */
+    public static Builder builder(float unit) {
+        return new Builder(unit);
+    }
+
+    /** A builder holding these values, for a copy with a few of them changed. */
+    public Builder toBuilder() {
+        return new Builder(unit)
+                .groundSpeed(groundSpeed).groundAccelTime(groundAccelTime).groundStopTime(groundStopTime)
+                .airSpeed(airSpeed).airAccelTime(airAccelTime).airStopTime(airStopTime)
+                .maxFallSpeed(maxFallSpeed)
+                .jumpHeight(jumpHeight).jumpTimeToPeak(jumpTimeToPeak)
+                .jumpCutGravityMultiplier(jumpCutGravityMultiplier).fallGravityMultiplier(fallGravityMultiplier)
+                .jumpBufferTime(jumpBufferTime).coyoteTime(coyoteTime)
+                .abilities(abilities)
+                .jumpApexClearance(jumpApexClearance);
+    }
+
+    /** One setter per component, named as the component is; see the record's parameters for what each means. */
+    public static final class Builder {
+        private float unit;
+        private float groundSpeed = 12, groundAccelTime = 0.12f, groundStopTime = 0.1f;
+        private float airSpeed = 11, airAccelTime = 0.25f, airStopTime = 0.3f;
+        private float maxFallSpeed = 22;
+        private float jumpHeight = 5, jumpTimeToPeak = 0.38f;
+        private float jumpCutGravityMultiplier = 2.5f, fallGravityMultiplier = 2f;
+        private float jumpBufferTime = 0.1f, coyoteTime = 0.12f;
+        private Abilities abilities = Abilities.NONE;
+        private float jumpApexClearance = DEFAULT_APEX_CLEARANCE_PX;
+
+        private Builder(float unit) {
+            this.unit = unit;
+        }
+
+        public Builder unit(float pixels)                         { this.unit = pixels;                       return this; }
+
+        // ground
+        public Builder groundSpeed(float unitsPerSecond)          { this.groundSpeed = unitsPerSecond;        return this; }
+        public Builder groundAccelTime(float seconds)             { this.groundAccelTime = seconds;           return this; }
+        public Builder groundStopTime(float seconds)              { this.groundStopTime = seconds;            return this; }
+
+        // air
+        public Builder airSpeed(float unitsPerSecond)             { this.airSpeed = unitsPerSecond;           return this; }
+        public Builder airAccelTime(float seconds)                { this.airAccelTime = seconds;              return this; }
+        public Builder airStopTime(float seconds)                 { this.airStopTime = seconds;               return this; }
+        public Builder maxFallSpeed(float unitsPerSecond)         { this.maxFallSpeed = unitsPerSecond;       return this; }
+
+        // jump
+        public Builder jumpHeight(float units)                    { this.jumpHeight = units;                  return this; }
+        public Builder jumpTimeToPeak(float seconds)              { this.jumpTimeToPeak = seconds;            return this; }
+        public Builder jumpCutGravityMultiplier(float multiplier) { this.jumpCutGravityMultiplier = multiplier; return this; }
+        public Builder fallGravityMultiplier(float multiplier)    { this.fallGravityMultiplier = multiplier;  return this; }
+        public Builder jumpBufferTime(float seconds)              { this.jumpBufferTime = seconds;            return this; }
+        public Builder coyoteTime(float seconds)                  { this.coyoteTime = seconds;                return this; }
+        public Builder jumpApexClearance(float pixels)            { this.jumpApexClearance = pixels;          return this; }
+
+        // abilities
+        public Builder abilities(Abilities abilities)             { this.abilities = abilities;               return this; }
+        /** The abilities as they are being built, so the chain needs no inner {@code build()}. */
+        public Builder abilities(Abilities.Builder abilities)     { return abilities(abilities.build()); }
+
+        /** Throws for a value no mover can run on: gravity and every speed are derived from the unit and the time to peak. */
+        public PlatformerTuning build() {
+            if (unit <= 0)           throw new GdxRuntimeException("PlatformerTuning: unit must be above 0 pixels, got " + unit);
+            if (jumpTimeToPeak <= 0) throw new GdxRuntimeException("PlatformerTuning: jumpTimeToPeak must be above 0 seconds, got " + jumpTimeToPeak);
+            if (abilities == null)   throw new GdxRuntimeException("PlatformerTuning: abilities is null, use Abilities.NONE");
+            return new PlatformerTuning(unit, groundSpeed, groundAccelTime, groundStopTime,
+                    airSpeed, airAccelTime, airStopTime, maxFallSpeed,
+                    jumpHeight, jumpTimeToPeak, jumpCutGravityMultiplier, fallGravityMultiplier,
+                    jumpBufferTime, coyoteTime, abilities, jumpApexClearance);
+        }
     }
 
     // ------------------------------------------------------------------------
