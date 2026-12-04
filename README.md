@@ -5,9 +5,9 @@ and starter assets we would otherwise copy into every new project. Games extend 
 `ZenScreen` and get startup and asset loading, flags, logging, preferences, time and a fixed-step
 simulation, screen transitions, a small ECS with collision, movement, behavior and combat systems,
 input bindings for keyboard, mouse and gamepads, audio buses, typed signals, tilemaps, and an ImGui
-debug window.
+debug window with a frame time view.
 
-> **Status:** `0.2.1`, early development. Published through [JitPack](https://jitpack.io/#zendo-games/zenlib).
+> **Status:** `0.3.0`, early development. Published through [JitPack](https://jitpack.io/#zendo-games/zenlib).
 > The API will change between minor versions.
 
 ## What's in it
@@ -17,17 +17,17 @@ debug window.
 | Startup, flags, logging, prefs, time | `com.zendogames.zenlib` | `ZenGame`, `ZenConfig`, `Flag`/`Flags`, `Log`, `Prefs`, `Time`, `FramePool` |
 | Assets | `assets` | `Assets` manager with typed enum keys (`AtlasType`, `AnimType`, `FontType`, `SkinType`, `IconType`, `MapType`, `SoundType`, `MusicType`, `SpineType`); bundled atlas and JetBrains Mono font |
 | ECS | `ecs`, `ecs/components`, `ecs/systems` | custom `World`/`Entity`/`Component`/`Family`/`EntitySystem`, no reflection; named `Timers` per entity |
-| Movement | `ecs/movement` (+ `platformer`, `topdown`) | pixel-walk `Mover` with pluggable `Motion` strategies |
+| Movement | `ecs/movement` (+ `platformer`, `topdown`) | pixel-walk `Mover` with pluggable `Motion` strategies: a platformer motion (variable jump, wall slide and jump, dash, ledge grab, hold) and a top-down one, each with a tuning record written through a builder |
 | Collision | `collision`, `collision/shapes` | rect, circle, capsule, one-way segment and tile grid shapes; probes, overlaps, raycasts, contacts, sensors |
 | Combat | `ecs/combat` | hit and hurt boxes as data (`Hitbox`, `HitboxSet` with per-clip windows), `HitSystem` reporting each `Strike` once per activation, `Health` |
 | State machines | `state` | `State<C>` enums driving a per-owner `StateMachine<C>`; `Behavior` component |
-| Tilemaps | `tilemap` | Tiled `.tmx` as an asset, one entity per tile or image layer, grid colliders with ramps, object spawning |
-| Input | `input` | per-frame `InputState` (keys, mouse, gamepads), `ButtonBinding`/`AxisBinding`/`StickBinding`, `InputControls`, `KeySender` for menus, event-driven `ScreenInputProcessor` |
+| Tilemaps | `tilemap` | Tiled `.tmx` as an asset, one entity per tile or image layer, grid colliders with ramps, tile animation on the simulation clock, object spawning (a tile object inherits its tile's class and properties) |
+| Input | `input` | per-frame `InputState` (keys, mouse, four gamepad slots that stay with their controller), `ButtonBinding`/`AxisBinding`/`StickBinding`, `InputControls`, `KeySender` for menus, event-driven `ScreenInputProcessor` |
 | Audio | `audio` | `Audio` service over libGDX `Sound`/`Music`: buses with persisted volume and mute, voice limits and cooldowns, `SoundGroup`, music crossfade and ducking, pan and attenuation from a listener |
 | Signals | `events` | one typed `Signal<T>` per event type, `Subscriptions` per owner, dispatch log and history |
 | Screens | `screens`, `screens/transition` | `ZenScreen`, shader screen transitions |
 | Rendering | `render` | `WorldView` viewport (optional framebuffer path), `CameraFollow`, render layers; sprite, image and Spine renderables |
-| Debug UI | `imgui`, `ui` | Dear ImGui context (`ImGuiGdx`), the Debug window, `DebugView`s over library objects (frame pool, ECS, timers, movers, contacts, behaviors, sensors, tilemaps, Spine, input, audio, hitboxes, events), `DebugActions`, `ScreenSwitcher` |
+| Debug UI | `imgui`, `ui` | Dear ImGui context (`ImGuiGdx`), the Debug window, `DebugView`s over library objects (frame pool, ECS, timers, movers, contacts, behaviors, sensors, tilemaps, Spine, input, audio, hitboxes, events), `DebugActions`, `ScreenSwitcher`, a frame time window (`FrameTimeWindow` over `FrameTimes`: frame lengths, hitches, ticks per frame, GC time) |
 | Simulation, utilities | `sim`, `utils`, `accessors` | `SimulationStep`, `Scheduler`, math and drawing helpers, tween accessors |
 
 ## Platforms
@@ -97,7 +97,7 @@ The instructions assume a [gdx-liftoff](https://github.com/libgdx/gdx-liftoff) p
 
 ```properties
 # gradle.properties
-zenlibVersion=0.2.1
+zenlibVersion=0.3.0
 jImGuiVersion=zendo-20260914
 ```
 
@@ -158,6 +158,17 @@ on both platforms); the desktop launcher works with liftoff's defaults, and `set
 is what the demo uses. Without a gdx-controllers platform jar the game still runs: zenlib logs one error
 and polls no gamepads.
 
+Gamepads: on Windows the desktop backend (SDL) starts on a worker thread, because its device scan can block
+for tens of seconds on some machines. The game starts at once and gamepads appear when the scan is done; do
+not call gdx-controllers' `Controllers` yourself before then. `-Dflag.gamepads=false` (or `ZenFlag.GAMEPADS`)
+turns gamepads off entirely, and SDL never loads. A controller keeps its slot (0 to 3) until it disconnects,
+and a new one takes the lowest empty slot.
+
+Frame times: the frame time window is drawn with the debug UI and hidden by the `frame times` checkbox in
+the Debug window. A desktop launcher calls `JvmGcClock.install()` to add garbage collection time to it; that
+class uses `java.lang.management`, which TeaVM does not have, so nothing a web build compiles may refer to
+it. A screen with a world sets `simulationStep = world.step` to get ticks per frame.
+
 Sources and Javadoc jars are published with each tag. Since `0.2.1` the library is published with a POM
 only (no Gradle module metadata), so an IDE finds the sources jar by classifier.
 
@@ -189,6 +200,29 @@ public class Main extends ZenGame {
 `init()`, loads every registered asset while drawing a progress view, then asks for the first screen.
 Screens are created and disposed by `ZenGame.setScreen` alone. Games override `init()` and
 `shutdown()`, never `create()`/`dispose()`.
+
+### Upgrading from 0.2.1
+
+Code written for `0.2.1` compiles against `0.3.0`, except a `CollisionWorld` subclass that overrides a
+method that is now `final`. These behaviours moved:
+
+- **Ledge grabs need room.** A platformer mover grabs a ledge only when the space above it is clear
+  (`Abilities.ledgeHeadroom`, in body heights, default 1). `.ledgeHeadroom(0)` is the old rule.
+- **A jump from a ledge is as high as a jump from the ground.** It was one tick of gravity higher.
+- **`wallJumpSpeedX` of 0 means no wall jump.** Such a mover used to jump straight up off a wall.
+- **Gamepad slots stay put.** Unplugging the pad in slot 0 leaves the slot empty; the pad in slot 1 no
+  longer moves down.
+- **`TiledProps` looks on a tile object, then on its tile.** A lookup that used to miss may now find the
+  tile's value, and a named tile object with no class of its own keys by its tile's class.
+- **Animated tiles follow the simulation**: they pause with it and start over when a map is spawned again.
+- **`CollisionWorld`**: `probe(Entity, dx, dy)`, `any`, `detects` and the short `raycast` are `final`; a
+  subclass overrides `probe(shape, ...)`, `lastContact`, `first`, `all` and the full `raycast`.
+
+New, and optional to adopt: tuning builders (`PlatformerTuning.builder(unit)`, `Abilities.builder()`,
+`TopDownTuning.builder(unit)`; the constructors still work), `PlatformerMotion.hold()` / `release()`,
+`Mover.xHitVel` / `yHitVel` (the speed an axis had when it was stopped), `set(other)` copies on `Mover` and
+the two motions, `FramePool.mark()` / `release(mark)`, and flags that can be set in headless tests
+(`Flag.reset()` puts one back).
 
 ## Developing against a game project
 
@@ -269,17 +303,17 @@ Releases are built by JitPack from git tags; nothing is uploaded by hand. JitPac
 repository, followed by removing `vendor/maven` so JitPack's artifact scan does not mistake the
 vendored jImGui POMs for modules of zenlib.
 
-1. Set `VERSION_NAME` in `gradle.properties` to the release version (`0.2.1`) and update the version
+1. Set `VERSION_NAME` in `gradle.properties` to the release version (`0.3.0`) and update the version
    in this README (the status line and the `zenlibVersion` example). Run `./gradlew build`.
 2. Commit, tag with the plain version number and push both:
    ```shell
-   git tag -a 0.2.1 -m "zenlib 0.2.1"
-   git push origin main 0.2.1
+   git tag -a 0.3.0 -m "zenlib 0.3.0"
+   git push origin main 0.3.0
    ```
 3. Trigger and check the JitPack build: open https://jitpack.io/#zendo-games/zenlib and click
    "Get it" on the tag, or request the POM directly (blocks until the build ends, about 90 seconds):
    ```shell
-   curl -sSL -o /dev/null -w "%{http_code}\n" https://jitpack.io/com/github/zendo-games/zenlib/0.2.1/zenlib-0.2.1.pom
+   curl -sSL -o /dev/null -w "%{http_code}\n" https://jitpack.io/com/github/zendo-games/zenlib/0.3.0/zenlib-0.3.0.pom
    ```
    In the build log, the only "Found artifact" lines should be zenlib's, and the POM's jImGui
    dependencies should keep the `com.github.xpenatan.jImGui` group. A tag's artifacts become
